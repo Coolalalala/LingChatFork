@@ -22,6 +22,7 @@ use tokio::sync::{Mutex, mpsc};
 use crate::ai_service::llm::{ChunkStream, LlmChunk};
 use crate::ai_service::message_system::events;
 use crate::ai_service::message_system::processor::fix_ai_generated_text;
+use crate::ai_service::message_system::processor::{LEFT_EMOTION, RIGHT_EMOTION};
 
 /// 一个完整情绪段的投递项：(句子文本, 有序索引, 是否为最后一项)
 pub type SentenceItem = (String, usize, bool);
@@ -91,21 +92,21 @@ impl StreamProducer {
 
                     // 句子切分
                     loop {
-                        if !buffer.contains('【') {
+                        if !buffer.contains(LEFT_EMOTION) {
                             break;
                         }
 
                         if !sentence.is_empty() {
                             // 已有 sentence 开头，等 】 闭合
-                            let Some(end_byte) = buffer.find('】') else {
+                            let Some(end_byte) = buffer.find(RIGHT_EMOTION) else {
                                 break;
                             };
-                            let after_close = end_byte + '】'.len_utf8();
+                            let after_close = end_byte + RIGHT_EMOTION.len_utf8();
                             sentence.push_str(&buffer[..after_close]);
                             buffer.drain(..after_close);
 
                             // 再向后吃到下一个【
-                            if let Some(next_start) = buffer.find('【') {
+                            if let Some(next_start) = buffer.find(LEFT_EMOTION) {
                                 sentence.push_str(&buffer[..next_start]);
                                 buffer.drain(..next_start);
                             } else {
@@ -124,10 +125,10 @@ impl StreamProducer {
                             .await?;
                         } else {
                             // 寻找新情绪 tag 起点
-                            let Some(start_byte) = buffer.find('【') else {
+                            let Some(start_byte) = buffer.find(LEFT_EMOTION) else {
                                 break;
                             };
-                            let after_start = start_byte + '【'.len_utf8();
+                            let after_start = start_byte + LEFT_EMOTION.len_utf8();
                             sentence.push_str(&buffer[..after_start]);
                             buffer.drain(..after_start);
 
@@ -141,12 +142,14 @@ impl StreamProducer {
                                     break;
                                 }
                             }
-                            if num_end > 0 && buffer[num_end..].chars().next() == Some('】') {
-                                let close_end = num_end + '】'.len_utf8();
+                            if num_end > 0
+                                && buffer[num_end..].chars().next() == Some(RIGHT_EMOTION)
+                            {
+                                let close_end = num_end + RIGHT_EMOTION.len_utf8();
                                 sentence.push_str(&buffer[..close_end]);
                                 buffer.drain(..close_end);
 
-                                if let Some(next_start) = buffer.find('【') {
+                                if let Some(next_start) = buffer.find(LEFT_EMOTION) {
                                     sentence.push_str(&buffer[..next_start]);
                                     buffer.drain(..next_start);
                                 } else {

@@ -44,18 +44,37 @@ pub struct UserMessageOutcome {
     pub temp: Option<String>,
 }
 
+// 标签定义
+pub const LEFT_EMOTION: char = '⟬';
+pub const RIGHT_EMOTION: char = '⟭';
+pub const LEFT_ACTION: char = '〘';
+pub const RIGHT_ACTION: char = '〙';
+pub const LEFT_TRANSLATE: char = '⦃';
+pub const RIGHT_TRANSLATE: char = '⦄';
+
 /// 单例 Regex 缓存。
 fn emotion_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"【([^】]*)】([^【】]*)").expect("invalid regex"))
+    RE.get_or_init(|| {
+        Regex::new(format!(
+            r"{LEFT_EMOTION}([^{RIGHT_EMOTION}]*){RIGHT_EMOTION}([^{LEFT_EMOTION}{RIGHT_EMOTION}]*)"
+        ).as_ref())
+        .expect("invalid regex")
+    })
 }
 fn japanese_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"<([^>]*)>").expect("invalid regex"))
+    RE.get_or_init(|| {
+        Regex::new(format!(r"{LEFT_TRANSLATE}([^{RIGHT_TRANSLATE}]*){RIGHT_TRANSLATE}").as_ref())
+            .expect("invalid regex")
+    })
 }
 fn motion_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"（([^）]*)）").expect("invalid regex"))
+    RE.get_or_init(|| {
+        Regex::new(format!(r"{LEFT_ACTION}([^{RIGHT_ACTION}]*){RIGHT_ACTION}").as_ref())
+            .expect("invalid regex")
+    })
 }
 fn bracket_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -67,7 +86,10 @@ fn temp_re() -> &'static Regex {
 }
 fn strip_jp_action_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"<[^>]*>|（[^）]*）").expect("invalid regex"))
+    RE.get_or_init(|| {
+        Regex::new(format!(r"{LEFT_TRANSLATE}[^{RIGHT_TRANSLATE}]*{RIGHT_TRANSLATE}|{LEFT_ACTION}[^{RIGHT_ACTION}]*{RIGHT_ACTION}").as_ref())
+            .expect("invalid regex")
+    })
 }
 
 /// MessageProcessor 配置。
@@ -124,8 +146,7 @@ impl MessageProcessor {
         for cap in re.captures_iter(&text) {
             i += 1;
             let emotion_tag = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-            let following_raw = cap.get(2).map(|m| m.as_str()).unwrap_or("");
-            let following_text = following_raw.replace('(', "（").replace(')', "）");
+            let following_text = cap.get(2).map(|m| m.as_str()).unwrap_or("");
 
             let japanese_text = japanese_re()
                 .captures(&following_text)
@@ -152,7 +173,11 @@ impl MessageProcessor {
             } else if !japanese_text.is_empty() {
                 // 清理：去掉可能出现在日文里的 情绪/动作 片段
                 let step1 = motion_re().replace_all(&japanese_text, "");
-                let step2 = Regex::new(r"【[^】]*】").unwrap().replace_all(&step1, "");
+                let step2 = Regex::new(
+                    format!(r"{LEFT_EMOTION}[^{RIGHT_EMOTION}]*{RIGHT_EMOTION}").as_ref(),
+                )
+                .unwrap()
+                .replace_all(&step1, "");
                 step2.trim().replace('~', "。")
             } else {
                 japanese_text
@@ -188,7 +213,12 @@ impl MessageProcessor {
         }
 
         if results.is_empty() {
-            tracing::warn!("未在文本中找到【】格式的情绪标签");
+            tracing::warn!(
+                "未在文本中找到{}{}格式的情绪标签：{}",
+                LEFT_EMOTION,
+                RIGHT_EMOTION,
+                text
+            );
         }
 
         results
@@ -196,23 +226,10 @@ impl MessageProcessor {
 
     /// 文本预处理：修复标签、清理非法内容
     fn preprocess_text(text: &str) -> String {
-        let mut processed = text.to_string();
+        let processed = text.to_string();
 
-        // 3. 清理违规内容
-        // 删除 {} 内容
-        let curly_re = Regex::new(r"\{[^{}]*\}").unwrap();
-        processed = curly_re.replace_all(&processed, "").to_string();
-
-        // 1. 统一括号风格（不转换书名号，书名号单独处理）
-        processed = processed.replace('＜', "<").replace('＞', ">");
-
-        // 移除书名号《》（保留内容，避免被误识别为日文标签）
-        processed = processed.replace('《', "").replace('》', "");
-
-        // 2. 修复未闭合标签（不使用正则前瞻）
-        processed = Self::fix_unclosed_tags(&processed);
-
-        processed
+        // 修复未闭合标签（不使用正则前瞻）
+        Self::fix_unclosed_tags(&processed)
     }
 
     fn fix_unclosed_tags(text: &str) -> String {
@@ -221,29 +238,29 @@ impl MessageProcessor {
         let mut i = 0;
 
         while i < chars.len() {
-            if chars[i] == '<' {
+            if chars[i] == LEFT_TRANSLATE {
                 i += 1;
 
                 // 收集标签内容（直到遇到 '>' 或 '\n'）
                 let mut tag_content = String::new();
-                while i < chars.len() && chars[i] != '>' && chars[i] != '\n' {
+                while i < chars.len() && chars[i] != RIGHT_TRANSLATE && chars[i] != '\n' {
                     tag_content.push(chars[i]);
                     i += 1;
                 }
 
                 // 检查当前位置是否是 '>'
-                let is_closed = i < chars.len() && chars[i] == '>';
+                let is_closed = i < chars.len() && chars[i] == RIGHT_TRANSLATE;
 
                 // 重建标签
-                result.push('<');
+                result.push(LEFT_TRANSLATE);
                 result.push_str(&tag_content);
 
                 if is_closed {
-                    result.push('>');
+                    result.push(RIGHT_TRANSLATE);
                     i += 1; // 跳过 '>'
                 } else {
                     // 未闭合，补全 '>'
-                    result.push('>');
+                    result.push(RIGHT_TRANSLATE);
                     // i 在换行符或结束位置，不要额外移动
                 }
             } else {
@@ -346,20 +363,14 @@ impl MessageProcessor {
 
 /// `Function.fix_ai_generated_text`：规范化带情绪标签的文本。语义 1:1 对照。
 pub fn fix_ai_generated_text(text: &str) -> String {
-    let text = text
-        .replace('＜', "<")
-        .replace('＞', ">")
-        .replace('《', "")
-        .replace('》', "");
     let re = emotion_re();
     let mut parts: Vec<String> = Vec::new();
     let mut has_any = false;
     for cap in re.captures_iter(&text) {
         has_any = true;
         let emotion_tag = cap.get(1).map(|m| m.as_str()).unwrap_or("");
-        let full_tag = format!("【{emotion_tag}】");
-        let following_raw = cap.get(2).map(|m| m.as_str()).unwrap_or("");
-        let following_text = following_raw.replace('(', "（").replace(')', "）");
+        let full_tag = format!("{}{}{}", LEFT_EMOTION, emotion_tag, RIGHT_EMOTION);
+        let following_text = cap.get(2).map(|m| m.as_str()).unwrap_or("");
 
         let japanese_text = japanese_re()
             .captures(&following_text)
@@ -391,14 +402,14 @@ pub fn fix_ai_generated_text(text: &str) -> String {
             normalized.push_str(&cleaned_text);
         }
         if !japanese_text.is_empty() {
-            normalized.push('<');
+            normalized.push(LEFT_TRANSLATE);
             normalized.push_str(&japanese_text);
-            normalized.push('>');
+            normalized.push(RIGHT_TRANSLATE);
         }
         if !motion_text.is_empty() {
-            normalized.push('（');
+            normalized.push(LEFT_ACTION);
             normalized.push_str(&motion_text);
-            normalized.push('）');
+            normalized.push(RIGHT_ACTION);
         }
 
         if !cleaned_text.is_empty() || !japanese_text.is_empty() {

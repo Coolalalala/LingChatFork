@@ -1,5 +1,8 @@
 use std::collections::HashSet;
 
+use crate::ai_service::message_system::processor::{
+    LEFT_ACTION, LEFT_EMOTION, RIGHT_ACTION, RIGHT_EMOTION,
+};
 use crate::ai_service::types::{GameLine, LineBase, LlmMessage, ToolCall};
 use crate::db::entities::line::LineAttribute;
 
@@ -42,25 +45,26 @@ impl MemoryBuilder {
     fn format_content_with_extras(&self, line: &LineBase) -> String {
         let mut s = String::new();
         if let Some(emo) = line.original_emotion.as_deref().filter(|v| !v.is_empty()) {
-            s.push('【');
+            s.push(LEFT_EMOTION);
             s.push_str(emo);
-            s.push('】');
+            s.push(RIGHT_EMOTION);
         }
         s.push_str(&line.content);
         s.push('\n');
         if let Some(act) = line.action_content.as_deref().filter(|v| !v.is_empty()) {
-            s.push('(');
+            s.push(LEFT_ACTION);
             s.push_str(act);
-            s.push(')');
+            s.push(RIGHT_ACTION);
             s.push('\n');
         }
 
-        if let Some(tts) = line.tts_content.as_deref().filter(|v| !v.is_empty()) {
-            s.push('<');
-            s.push_str(tts);
-            s.push('>');
-            s.push('\n');
-        }
+        // TTS content contaminates LLM's thinking, so remove it
+        // if let Some(tts) = line.tts_content.as_deref().filter(|v| !v.is_empty()) {
+        //     s.push(LEFT_TRANSLATE);
+        //     s.push_str(tts);
+        //     s.push(RIGHT_TRANSLATE);
+        //     s.push('\n');
+        // }
 
         s.push('\n');
 
@@ -77,9 +81,9 @@ impl MemoryBuilder {
 
         // 如果有动作，则追加 (动作)
         if let Some(act) = line.action_content.as_deref().filter(|v| !v.is_empty()) {
-            s.push('(');
+            s.push(LEFT_ACTION);
             s.push_str(act);
-            s.push(')');
+            s.push(RIGHT_ACTION);
         }
         s
     }

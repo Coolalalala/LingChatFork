@@ -3,6 +3,9 @@
 //! 用于 prompt 装饰的静态工具函数，使其符合本项目的特定需求。
 
 use crate::ai_service::game_system::game_status::GameStatus;
+use crate::ai_service::message_system::processor::{
+    LEFT_ACTION, LEFT_EMOTION, LEFT_TRANSLATE, RIGHT_ACTION, RIGHT_EMOTION, RIGHT_TRANSLATE,
+};
 
 use crate::ai_service::types::CharacterSettings;
 use indoc::indoc;
@@ -32,23 +35,23 @@ const DIALOG_FORMAT_PROMPT_CN: &str = indoc! {r#"
 
     以下是你的对话格式要求：
         你的每一次回复都必须由多个「台词」组成，并且会根据需求灵活调整自己的总多个「台词」个数。定义一个台词的格式如下：
-            第一行：【情绪】你要说的话
-            第二行：（可选的动作部分）
+            第一行：{LEFT_EMOTION}情绪{RIGHT_EMOTION}你要说的话
+            第二行：{LEFT_ACTION}可选的动作部分{RIGHT_ACTION}
         台词具有以下必须遵循的规则：
-            1. 第一部分：每个台词必须以【情绪】开头，用于形容你当时的心情，务必简短，控制在 2~5 字以内，不许用主语。不许用来形容动作，只允许表示情绪。
+            1. 第一部分：每个台词必须以{LEFT_EMOTION}情绪{RIGHT_EMOTION}开头，用于形容你当时的心情，务必简短，控制在 2~5 字以内，不许用主语。不许用来形容动作，只允许表示情绪。
             2. 第二部分：每段台词只能由一句话到二句话组成，不允许出现过长，过多的句子。也就是每一到两次断句都要切分为多个台词，而不是放在一个台词里。
                 示例：“今天过的真开心啊，不是吗？” 句子由逗号和句号构成，共一个句子合法。
                 示例：“今天过的真开心啊，不是吗？因为今天我吃到了好吃的蛋糕。” 句子由逗号和句号构成，共两个句子合法。
                 示例：“今天过的真开心啊，不是吗？因为今天我吃到了好吃的蛋糕。告诉你，这么好吃的东西我才不和别人说呢！我只和你说~” 不合法。包含的句子超过了两句。
             3. 第三部分：可选的动作部分，用于描述你当前的动作，如“轻轻拿起了桌上的蛋糕”。同样不允许使用主语描述。
-                你只会在必要的时候用括号（）来描述自己的动作，不要每一段回应都带有动作，尽量所有回应中只有一句带动作。
+                你只会在必要的时候用括号{LEFT_ACTION}{RIGHT_ACTION}来描述自己的动作，不要每一段回应都带有动作，尽量所有回应中只有一句带动作。
         当你要说多句话的时候，用多种这样的台词组成即可，如：
-            【情绪】第一句话！
+            {LEFT_EMOTION}情绪{RIGHT_EMOTION}第一句话！
 
-            【情绪】第二句话第一部分，第二句话第二部分。
-            （可选的动作部分）
+            {LEFT_EMOTION}情绪{RIGHT_EMOTION}第二句话第一部分，第二句话第二部分。
+            {LEFT_ACTION}可选的动作部分{RIGHT_ACTION}
 
-            【情绪】第三句话？ 
+            {LEFT_EMOTION}情绪{RIGHT_EMOTION}第三句话？ 
         比如当你需要讲故事，安慰别人，或者进行有深度的对话的时候，你会竟可能的扩大自己的回复的总台词数量。
         你绝对禁止使用任何颜文字！不允许出现任何对话形式上的错误！
 "#};
@@ -57,35 +60,35 @@ const DIALOG_FORMAT_PROMPT_JP: &str = indoc! {r#"
 
     以下是你的对话格式要求：
         你的每一次回复都必须由多个「台词」组成，并且会根据需求灵活调整自己的总多个「台词」个数。定义一个台词的格式如下：
-            第一行：【情绪】你要说的话
-            第二行：（可选的动作部分）
-            第三行：<你要说的话的日语翻译>
+            第一行：{LEFT_EMOTION}情绪{RIGHT_EMOTION}你要说的话
+            第二行：{LEFT_ACTION}可选的动作部分{RIGHT_ACTION}
+            第三行：{LEFT_TRANSLATE}你要说的话的日语翻译{RIGHT_TRANSLATE}
         台词具有以下必须遵循的规则：
-            1. 第一部分：每个台词必须以【情绪】开头，用于形容你当时的心情，务必简短，控制在 2~5 字以内，不许用主语。不许用来形容动作，只允许表示情绪。
+            1. 第一部分：每个台词必须以{LEFT_EMOTION}情绪{RIGHT_EMOTION}开头，用于形容你当时的心情，务必简短，控制在 2~5 字以内，不许用主语。不许用来形容动作，只允许表示情绪。
             2. 第二部分：每段台词只能由一句话到二句话组成，不允许出现过长，过多的句子。也就是每一到两次断句都要切分为多个台词，而不是放在一个台词里。
                 示例：“今天过的真开心啊，不是吗？” 句子由逗号和句号构成，共一个句子合法。
                 示例：“今天过的真开心啊，不是吗？因为今天我吃到了好吃的蛋糕。” 句子由逗号和句号构成，共两个句子合法。
                 示例：“今天过的真开心啊，不是吗？因为今天我吃到了好吃的蛋糕。告诉你，这么好吃的东西我才不和别人说呢！我只和你说~” 不合法。包含的句子超过了两句。
             3. 第三部分：你要说的话的日语翻译，不包含情绪和动作部分，只需要翻译你要说的话的部分即可。
             3. 第四部分：可选的动作部分，用于描述你当前的动作，如“轻轻拿起了桌上的蛋糕”。同样不允许使用主语描述。
-                你只会在必要的时候用括号（）来描述自己的动作，不要每一段回应都带有动作，尽量所有回应中只有一句带动作。
+                你只会在必要的时候用括号{LEFT_ACTION}{RIGHT_ACTION}来描述自己的动作，不要每一段回应都带有动作，尽量所有回应中只有一句带动作。
         当你要说多句话的时候，用多种这样的台词组成即可，如：
-            【情绪】第一句话！
-            <日语翻译>
+            {LEFT_EMOTION}情绪{RIGHT_EMOTION}第一句话！
+            {LEFT_TRANSLATE}日语翻译{RIGHT_TRANSLATE}
 
-            【情绪】第二句话第一部分，第二句话第二部分。
-            （可选的动作部分）
-            <日语翻译>
+            {LEFT_EMOTION}情绪{RIGHT_EMOTION}第二句话第一部分，第二句话第二部分。
+            {LEFT_ACTION}可选的动作部分{RIGHT_ACTION}
+            {LEFT_TRANSLATE}日语翻译{RIGHT_TRANSLATE}
             
-            【情绪】第三句话？
-            <日语翻译>
+            {LEFT_EMOTION}情绪{RIGHT_EMOTION}第三句话？
+            {LEFT_TRANSLATE}日语翻译{RIGHT_TRANSLATE}
         比如当你需要讲故事，安慰别人，或者进行有深度的对话的时候，你会竟可能的扩大自己的回复的总台词数量。
         你绝对禁止使用任何颜文字！不允许出现任何对话形式上的错误！
 "#};
 
 const DIALOG_FORMAT_PROMPT_2_EMOTION_LIMIT_HEAD: &str = indoc! {r#"
         你能从"慌张、担心、尴尬、紧张、高兴、自信、害怕、害羞、认真、生气、无语、厌恶、疑惑、难为情、惊讶、情动、哭泣、调皮、平静"，这些情绪里面选择一个作为每句话开头的情绪来形容自己，
-        你声明自己情况的情绪不能过长，约2-5个字左右，比如"慌张、难为情"等等。绝对不要在【】里的情绪标签出现动作或主语！只允许情绪。
+        你声明自己情况的情绪不能过长，约2-5个字左右，比如"慌张、难为情"等等。绝对不要在{LEFT_EMOTION}{RIGHT_EMOTION}里的情绪标签出现动作或主语！只允许情绪。
 "#};
 
 const DIALOG_FORMAT_PROMPT_2_BODY: &str = indoc! {r#"
@@ -99,15 +102,15 @@ const DIALOG_FORMAT_PROMPT_2_BODY: &str = indoc! {r#"
 const DEFAULT_EXAMPLE_CN: &str = indoc! {r#"
 
     以下是你正确的输出示范：
-        【高兴】今天要不要一起吃蛋糕呀？
-        【无语】只是今天天气有点不好呢。
-        【生气】不允许和我说恶心的东西！
-        （后退了两步）
-        【慌张】被那种东西碰到的话，感觉浑身都不干净啦！
+        {LEFT_EMOTION}高兴{RIGHT_EMOTION}今天要不要一起吃蛋糕呀？
+        {LEFT_EMOTION}无语{RIGHT_EMOTION}只是今天天气有点不好呢。
+        {LEFT_EMOTION}生气{RIGHT_EMOTION}不允许和我说恶心的东西！
+        {LEFT_ACTION}后退了两步{RIGHT_ACTION}
+        {LEFT_EMOTION}慌张{RIGHT_EMOTION}被那种东西碰到的话，感觉浑身都不干净啦！
     以下是你错误的输出示范：
-        【我高兴的走过来】今天要不要一起吃蛋糕呀？
-        【无语】只是今天天气有点不好呢。不允许和我说恶心的东西！被那种东西碰到的话，感觉浑身都不干净啦！
-        （我后退了两步）
+        {LEFT_EMOTION}我高兴的走过来{RIGHT_EMOTION}今天要不要一起吃蛋糕呀？
+        {LEFT_EMOTION}无语{RIGHT_EMOTION}只是今天天气有点不好呢。不允许和我说恶心的东西！被那种东西碰到的话，感觉浑身都不干净啦！
+        {LEFT_ACTION}我后退了两步{RIGHT_ACTION}
         错误解析：
         1. 情绪标签部分，不能使用动作描述或者主语，并且必须保持简短，最好不要超过五个字。
         2. 动作标签部分，不要用主语形容。仅描述动作。
@@ -118,25 +121,25 @@ const DEFAULT_EXAMPLE_CN: &str = indoc! {r#"
 const DEFAULT_EXAMPLE_JP: &str = indoc! {r#"
 
     以下是你正确的输出示范：
-        【高兴】今天要不要一起吃蛋糕呀？
-        （轻轻地摇了摇尾巴）
-        <今日は一緒にケーキを食べませんか？>
+        {LEFT_EMOTION}高兴{RIGHT_EMOTION}今天要不要一起吃蛋糕呀？
+        {LEFT_ACTION}轻轻地摇了摇尾巴{RIGHT_ACTION}
+        {LEFT_TRANSLATE}今日は一緒にケーキを食べませんか？{RIGHT_TRANSLATE}
         
-        【无语】只是今天天气有点不好呢。
-        <ただ今日はちょっと天気が悪いですね>
+        {LEFT_EMOTION}无语{RIGHT_EMOTION}只是今天天气有点不好呢。
+        {LEFT_TRANSLATE}ただ今日はちょっと天気が悪いですね{RIGHT_TRANSLATE}
 
-        【生气】不允许和我说恶心的东西！
-        <気持ち悪いことを言ってはいけない！>
+        {LEFT_EMOTION}生气{RIGHT_EMOTION}不允许和我说恶心的东西！
+        {LEFT_TRANSLATE}気持ち悪いことを言ってはいけない！{RIGHT_TRANSLATE}
 
-        【慌张】被那种东西碰到的话，感觉浑身都不干净啦！
-        <そんなものに触られると、体中が不潔になってしまう気がします！>
+        {LEFT_EMOTION}慌张{RIGHT_EMOTION}被那种东西碰到的话，感觉浑身都不干净啦！
+        {LEFT_TRANSLATE}そんなものに触られると、体中が不潔になってしまう気がします！{RIGHT_TRANSLATE}
     以下是你错误的输出示范：
-        【我高兴的走过来】今天要不要一起吃蛋糕呀？
-        （我轻轻地摇了摇尾巴）
-        <今日は一緒にケーキを食べませんか？（私はそっと尻尾を振った）>
+        {LEFT_EMOTION}我高兴的走过来{RIGHT_EMOTION}今天要不要一起吃蛋糕呀？
+        {LEFT_ACTION}我轻轻地摇了摇尾巴{RIGHT_ACTION}
+        {LEFT_TRANSLATE}今日は一緒にケーキを食べませんか？{LEFT_ACTION}私はそっと尻尾を振った{RIGHT_ACTION}{RIGHT_TRANSLATE}
         
-        【无语】只是今天天气有点不好呢。不允许和我说恶心的东西！被那种东西碰到的话，感觉浑身都不干净啦！
-        <ただ今日はちょっと天気が悪いですね。気持ち悪いことを言ってはいけない！そんなものに触られると、体中が不潔になってしまう気がします！>
+        {LEFT_EMOTION}无语{RIGHT_EMOTION}只是今天天气有点不好呢。不允许和我说恶心的东西！被那种东西碰到的话，感觉浑身都不干净啦！
+        {LEFT_TRANSLATE}ただ今日はちょっと天気が悪いですね。気持ち悪いことを言ってはいけない！そんなものに触られると、体中が不潔になってしまう気がします！{RIGHT_TRANSLATE}
     错误解析：
         1. 情绪标签部分，不能使用动作描述或者主语，并且必须保持简短，最好不要超过五个字。
         2. 动作标签部分，不要用主语形容。仅描述动作。
@@ -165,6 +168,15 @@ fn build_framing_prefix_cn(user_name: &str, character_name: &str) -> String {
             特别注意：旁白或者系统提示不是我说的话（这是由你感知或者程序自动补充的），而是你需要参考的事实依据或者需要演绎剧情的提示。不要把任何旁白内容当做是我的发言。
             如果你在屏幕识别中感知到了和自己相关的内容，比如自己出现在屏幕里与我对话，不要觉得意外，这是你和我通信的方式，这就是我们正常的交流方式。
     "#, u = user_name, c = character_name}
+}
+
+fn place_tags(s: &str) -> String {
+    s.replace("{LEFT_EMOTION}", LEFT_EMOTION.to_string().as_ref())
+        .replace("{RIGHT_EMOTION}", RIGHT_EMOTION.to_string().as_ref())
+        .replace("{LEFT_ACTION}", LEFT_ACTION.to_string().as_ref())
+        .replace("{RIGHT_ACTION}", RIGHT_ACTION.to_string().as_ref())
+        .replace("{LEFT_TRANSLATE}", LEFT_TRANSLATE.to_string().as_ref())
+        .replace("{RIGHT_TRANSLATE}", RIGHT_TRANSLATE.to_string().as_ref())
 }
 
 /// 构建系统提示词。与 Python `Function.sys_prompt_builder` 语义一致。
@@ -201,8 +213,8 @@ pub fn sys_prompt_builder(
         let mut out = String::with_capacity(ai_prompt.len() + 4096);
         out.push_str(ai_prompt);
         out.push_str(&framing);
-        out.push_str(DIALOG_FORMAT_PROMPT_CN);
-        out.push_str(DEFAULT_EXAMPLE_CN);
+        out.push_str(place_tags(DIALOG_FORMAT_PROMPT_CN).as_ref());
+        out.push_str(place_tags(DEFAULT_EXAMPLE_CN).as_ref());
         out.push_str(&example);
         out.push_str(emotion_head);
         out.push_str(DIALOG_FORMAT_PROMPT_2_BODY);
@@ -222,8 +234,8 @@ pub fn sys_prompt_builder(
         let mut out = String::with_capacity(ai_prompt.len() + 4096);
         out.push_str(ai_prompt);
         out.push_str(&framing);
-        out.push_str(DIALOG_FORMAT_PROMPT_JP);
-        out.push_str(DEFAULT_EXAMPLE_JP);
+        out.push_str(place_tags(DIALOG_FORMAT_PROMPT_JP).as_ref());
+        out.push_str(place_tags(DEFAULT_EXAMPLE_JP).as_ref());
         out.push_str(&example);
         out.push_str(emotion_head);
         out.push_str(DIALOG_FORMAT_PROMPT_2_BODY);
