@@ -197,3 +197,4 @@ prev-build-*/
 
 src-tauri/debug.db
 data - Shortcut.lnk
+pnpm-lock.yaml
