@@ -258,10 +258,7 @@ impl StrategyDispatcher {
             let jpeg_bytes = capture_screen_as_jpeg()?;
             let transient_image =
                 image_bytes_to_native_data_url(&jpeg_bytes, native_compress, auto_compress)?;
-            let raw_prompt = format!(
-                "{{ {} 偷看了一眼 {} 的电脑桌面，请你结合桌面截图内容与 {} 自然地聊两句。 }}",
-                ai_name, user_name, user_name
-            );
+            let raw_prompt = format!("{{ {} 偷看了一眼 {} 的电脑桌面。}}", ai_name, user_name);
             tracing::info!(
                 "[StrategyDispatcher] 主动偷看走原生识图: 截图当轮直发对话模型（不写记忆）。"
             );

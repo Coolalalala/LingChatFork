@@ -447,15 +447,7 @@ impl MessageGenerator {
         // 让模型把图片与最近的用户语境关联起来。
         let context = if let Some(image) = self.deps.transient_image.clone() {
             let mut ctx = context;
-            let gs_guard = self.deps.game_status.lock().await;
-            let user_name = gs_guard.player.user_name.clone();
-            drop(gs_guard);
-            let marker = if user_message.trim().is_empty() {
-                format!("（用户「{}」发来一张图片，请查看图片内容。）", user_name)
-            } else {
-                format!("【图片】用户「{}」发来一张图片，请结合图片内容回复。", user_name)
-            };
-            ctx.push(LlmMessage::user_with_image(marker, image));
+            ctx.push(LlmMessage::user_with_image("", image));
             ctx
         } else {
             context
