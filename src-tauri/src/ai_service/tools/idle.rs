@@ -64,28 +64,23 @@ impl Tool for Idle {
         // 宿主状态
         let app = context.require_app()?;
         let state = app.state::<AppState>();
-        let db = state.db.clone();
-
         let gs = game_status_handle(&app).await;
-        let display_name = {
-            let mut gs = gs.lock().await;
-            let Some(role_id) = gs.current_role_id else {
-                return Err(ToolError::Execution("当前没有对话角色".into()));
-            };
-            gs.get_role(&db, role_id)
-                .await
-                .map_err(|e| ToolError::Execution(format!("获取当前角色失败: {e}")))?
-                .display_name
-                .clone()
-                .ok_or_else(|| ToolError::Execution("当前角色没有展示名".into()))?
+        let gs = gs.lock().await;
+        let Some(role_id) = gs.current_role_id else {
+            return Err(ToolError::Execution("当前没有对话角色".into()));
         };
-        let character_prompt = {
-            let ai = state.data().ai_service.lock().await;
-            ai.settings
-                .as_ref()
-                .and_then(|s| s.system_prompt.clone())
-                .ok_or_else(|| ToolError::Execution("当前角色没有 system_prompt".into()))?
-        };
+        let loaded = gs
+            .role_manager
+            .get_loaded(role_id)
+            .ok_or_else(|| ToolError::Execution(format!("角色 {role_id} 加载后不可用")))?;
+
+        let character_prompt = loaded
+            .settings
+            .system_prompt
+            .as_ref()
+            .ok_or_else(|| ToolError::Execution("当前角色没有 system_prompt".into()))?;
+
+        let display_name = loaded.settings.ai_name.clone();
 
         // 发呆
         let result = daydream(
