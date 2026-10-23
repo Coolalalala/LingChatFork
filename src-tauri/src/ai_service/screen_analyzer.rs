@@ -357,7 +357,11 @@ pub fn capture_screen_as_jpeg() -> Option<Vec<u8>> {
             let img =
                 image::ImageBuffer::<image::Rgb<u8>, _>::from_raw(w as u32, h as u32, buffer)?;
             let dynamic_img = image::DynamicImage::ImageRgb8(img);
-            let resized = dynamic_img.resize(1024, 768, image::imageops::FilterType::Triangle);
+            let resized = dynamic_img.resize(
+                (w / 2).cast_unsigned(),
+                (h / 2).cast_unsigned(),
+                image::imageops::FilterType::Triangle,
+            );
 
             let mut jpeg_bytes = Vec::new();
             let mut cursor = std::io::Cursor::new(&mut jpeg_bytes);
