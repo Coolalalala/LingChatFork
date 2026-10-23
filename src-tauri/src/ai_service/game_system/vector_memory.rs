@@ -127,12 +127,13 @@ impl NodeMemory {
         max_nodes: usize,
         query: String,
         context: Option<Vec<String>>,
+        namespace: Option<&str>,
     ) -> Vec<String> {
         let mutex = self.mem.clone();
         spawn_blocking(move || {
             let mut output: Vec<String> = Vec::with_capacity(max_nodes);
             let mut mem = mutex.lock().unwrap();
-            let results = match mem.recall(&query, max_nodes, context, None) {
+            let results = match mem.recall(&query, max_nodes, context, None, namespace) {
                 Ok(a) => a,
                 Err(e) => {
                     tracing::error!("Failed to recall from memory: {}", e);
@@ -269,10 +270,11 @@ pub async fn recall_vector_memory(
     max_nodes: usize,
     query: String,
     context: Option<Vec<String>>,
+    namespace: Option<&str>,
 ) -> Vec<String> {
     get_or_create_mem(display_name)
         .await
-        .recall(max_nodes, query, context)
+        .recall(max_nodes, query, context, namespace)
         .await
 }
 
@@ -357,7 +359,7 @@ pub async fn daydream(
         );
     }
     if let Some(query) = topic {
-        memories_prompt += &recall_vector_memory(display_name, 8, query, None)
+        memories_prompt += &recall_vector_memory(display_name, 8, query, None, Some("*"))
             .await
             .join("\n---\n");
     }

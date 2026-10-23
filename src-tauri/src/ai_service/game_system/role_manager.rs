@@ -340,6 +340,7 @@ impl GameRoleManager {
                                         .map(|line| line.content().to_string())
                                         .collect(),
                                 ),
+                                Some("*"),
                             )
                             .await;
                             if !path.is_empty() {
