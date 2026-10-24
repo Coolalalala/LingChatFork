@@ -17,11 +17,11 @@ use crate::ai_service::emotion::EmotionClassifier;
 use crate::ai_service::game_system::persistent_memory_system::MemorySectionLimits;
 use crate::ai_service::game_system::vector_memory::set_dreams_client;
 use crate::ai_service::llm::LlmSlot;
-use crate::ai_service::llm::provider_config::resolve_dreams_provider;
 use crate::ai_service::llm::provider_config::{
     build_llm_client_from_provider, migrate_if_needed, migrate_legacy_vision_keys,
     resolve_chat_provider, resolve_translate_provider,
 };
+use crate::ai_service::llm::provider_config::{resolve_dreams_provider, resolve_quick_provider};
 use crate::ai_service::message_system::processor::{MessageProcessor, ProcessorOptions};
 use crate::ai_service::service::{AIService, SharedAIService};
 use crate::ai_service::translator::Translator;
@@ -88,11 +88,19 @@ pub async fn initialize(
             .map(Arc::new),
     ));
 
+    // 快速 LLM 槽位
+    let quick_llm: LlmSlot = std::sync::Arc::new(tokio::sync::RwLock::new(
+        resolve_quick_provider(&app.handle())
+            .and_then(|p| build_llm_client_from_provider(&app.handle(), &p))
+            .map(Arc::new),
+    ));
+
     // AIService 内部的 GameRoleManager 共享同一个聊天 LLM 槽位
+    // 因为需要大量请求使用快速 LLM
     let mut ai_service = AIService::new(
         db.clone(),
         data_dir.clone(),
-        llm.clone(),
+        quick_llm.clone(),
         app_config.tts.clone(),
         local_tts,
         app_config.use_persistent_memory,
@@ -172,6 +180,7 @@ pub async fn initialize(
         llm,
         processor,
         translator,
+        quick_llm,
     };
 
     Ok((db, ai_service, chat))

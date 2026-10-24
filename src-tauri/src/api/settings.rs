@@ -307,6 +307,12 @@ pub async fn switch_llm(app: AppHandle, state: tauri::State<'_, AppState>) -> Re
         .and_then(|p| build_llm_client_from_provider(&app, &p))
         .map(Arc::new);
 
+    {
+        let mut guard = state.chat.quick_llm.write().await;
+        *guard = new_quick;
+        tracing::info!("[switch_llm] 快速 LLM 槽位已热切换");
+    }
+
     Ok(())
 }
 
