@@ -68,6 +68,8 @@ pub struct ChatComponents {
     pub processor: Arc<MessageProcessor>,
     /// 翻译 LLM 槽位（支持运行时热切换）。
     pub translator: Arc<Translator>,
+    /// 快速 LLM 槽位，负责处理快速响应的 LLM 请求（如记忆管理，背景任务等）。
+    pub quick_llm: LlmSlot,
 }
 
 /// 截图流程中的临时状态（全屏捕获 + 覆盖窗口标签）。
@@ -442,6 +444,7 @@ pub fn run() {
                         llm: chat.llm.clone(),
                         processor: chat.processor.clone(),
                         translator: chat.translator.clone(),
+                        quick_llm: chat.quick_llm.clone(),
                     },
                     tool_registry.clone(),
                     generation_lock.clone(),
