@@ -60,6 +60,8 @@ pub struct LlmConfig {
     pub timeout_secs: u64,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
+    pub thinking_tag: String,
+    pub thinking_state: Option<String>,
     pub enable_thinking: bool,
     /// 推理深度（如 "low" / "high" / "max"），由支持 reasoning 的模型使用（如 Kimi Code K3 系列）。
     pub reasoning_effort: Option<String>,
