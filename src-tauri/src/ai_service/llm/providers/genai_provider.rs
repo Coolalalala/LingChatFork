@@ -302,8 +302,6 @@ impl GenaiProvider {
             };
             opts = opts.with_tool_choice(choice);
         }
-        // TODO: debug
-        tracing::warn!("opts: {:?}", opts);
         opts
     }
 
