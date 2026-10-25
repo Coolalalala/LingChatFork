@@ -85,7 +85,7 @@
                   {{ $t("pet.history.backtrack") }}
                 </button>
               </div>
-              <div v-if="item.thinking" class="mb-1">
+              <!-- <div v-if="item.thinking" class="mb-1">
                 <button
                   class="inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5
                     py-0.5 text-xs transition-all duration-200"
@@ -113,7 +113,7 @@
                 >
                   {{ item.thinking }}
                 </div>
-              </div>
+              </div> -->
               <template v-for="(entry, j) in item.lines" :key="j">
                 <div
                   v-for="(seg, k) in entry.segments"
