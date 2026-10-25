@@ -9,6 +9,8 @@ export interface LlmProviderConfig {
   base_url: string;
   temperature: number | null;
   top_p: number | null;
+  thinking_tag: string;
+  thinking_state: string | null;
   enable_thinking: boolean;
   reasoning_effort: string | null;
   fast_mode: boolean;

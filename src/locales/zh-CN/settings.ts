@@ -1035,6 +1035,8 @@ export default {
       baseUrl: "API 地址",
       temperature: "Temperature（留空使用默认）",
       topP: "Top P（留空使用默认）",
+      thinkingTag: "API 包思考标签",
+      thinkingState: 'API 包思考状态，例如 "enable" 或 "disable"（留空使用布尔值）',
       enableThinking: "启用思考链（部分模型支持）",
       supportVision: "支持识图（原生多模态）",
       supportVisionHint: "勾选后发图/截图可直接走该对话模型识图，不再旁白转述",

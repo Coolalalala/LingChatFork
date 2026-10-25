@@ -835,6 +835,10 @@
               }}</label>
               <input
                 v-model.number="editing.temperature"
+                @blur="
+                  editing.temperature =
+                    String(editing.temperature) === '' ? null : editing.temperature
+                "
                 type="number"
                 step="0.1"
                 min="0"
@@ -851,12 +855,45 @@
               }}</label>
               <input
                 v-model.number="editing.top_p"
+                @blur="editing.top_p = String(editing.top_p) === '' ? null : editing.top_p"
                 type="number"
                 step="0.05"
                 min="0"
                 max="1"
                 class="focus:border-brand rounded-lg border border-white/20 bg-white/10 px-3 py-2
                   text-sm text-white transition-colors outline-none"
+              />
+            </div>
+
+            <!-- Thinking tag -->
+            <div class="flex flex-col gap-1">
+              <label class="text-xs font-medium text-white/60">{{
+                $t("settings.llmProviders.form.thinkingTag")
+              }}</label>
+              <input
+                v-model="editing.thinking_tag"
+                type="text"
+                placeholder="thinking"
+                class="focus:border-brand rounded-lg border border-white/20 bg-white/10 px-3 py-2
+                  text-sm text-white transition-colors outline-none placeholder:text-white/20"
+              />
+            </div>
+
+            <!-- Thinking state -->
+            <div class="flex flex-col gap-1">
+              <label class="text-xs font-medium text-white/60">{{
+                $t("settings.llmProviders.form.thinkingState")
+              }}</label>
+              <input
+                v-model="editing.thinking_state"
+                @blur="
+                  editing.thinking_state =
+                    String(editing.thinking_state) === '' ? null : editing.thinking_state
+                "
+                type="text"
+                placeholder="enabled"
+                class="focus:border-brand rounded-lg border border-white/20 bg-white/10 px-3 py-2
+                  text-sm text-white transition-colors outline-none placeholder:text-white/20"
               />
             </div>
 
@@ -1184,6 +1221,8 @@
       base_url: "https://api.deepseek.com",
       temperature: null,
       top_p: null,
+      thinking_tag: "thinking",
+      thinking_state: "enabled",
       enable_thinking: false,
       reasoning_effort: null,
       fast_mode: false,
