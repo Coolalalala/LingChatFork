@@ -527,6 +527,7 @@
                   <option value="lmstudio" class="bg-gray-800 text-white">
                     {{ $t("settings.llmProviders.form.providerLmstudio") }}
                   </option>
+                  <option value="ollama" class="bg-gray-800 text-white">Ollama</option>
                   <option value="gemini" class="bg-gray-800 text-white">Gemini</option>
                   <option value="kimicode" class="bg-gray-800 text-white">
                     Kimi Code (kimi-for-coding)

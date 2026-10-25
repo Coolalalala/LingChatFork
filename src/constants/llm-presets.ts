@@ -67,9 +67,9 @@ export const llmPresets: LlmPreset[] = [
   {
     key: "ollama",
     label: "Ollama",
-    provider: "openai",
+    provider: "ollama",
     model: "",
-    base_url: "http://localhost:11434/v1",
+    base_url: "http://localhost:11434",
   },
   {
     key: "lmstudio",
