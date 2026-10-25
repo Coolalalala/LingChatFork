@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use sea_orm::DatabaseConnection;
@@ -10,13 +11,14 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::ai_service::game_system::game_status::GameStatus;
+use crate::ai_service::game_system::vector_memory::recall_vector_memory;
 use crate::ai_service::types::ToolDefinition;
 use crate::api::character::read_character_settings;
 use crate::api::data_dir;
 use crate::db::managers::role_repo::RoleRepo;
 
 use super::executor::{Tool, ToolContext, ToolError, ToolResult};
-use super::{atomic_replace, ensure_no_args, game_status_handle};
+use super::{atomic_replace, game_status_handle};
 
 // ─── 手动笔记：按角色独立存储 ───
 
@@ -180,14 +182,21 @@ impl Tool for GetCurrentMemory {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::new(
             "memory_get_current",
-            "获取当前角色的自动记忆库文本（关于用户的信息、重要约定、长期经历）",
+            "获取当前角色的记忆",
             json!({
                 "type": "object",
-                "properties": {},
+                "properties": {
+                    "topic": {"type": "string", "description": "回忆的主题，可选；若提供，则返回与主题相关的记忆"},
+                    "id": {"type": "string", "description": "回忆的记忆节点 ID，可选；若提供，则返回和该节点有关的记忆"},
+                },
                 "required": [],
                 "additionalProperties": false
             }),
         )
+    }
+
+    fn timeout_hint(&self) -> Option<Duration> {
+        Some(Duration::from_millis(10_000)) // 10 秒，因为可能需要向量检索
     }
 
     async fn execute(
@@ -195,17 +204,43 @@ impl Tool for GetCurrentMemory {
         context: &ToolContext,
         arguments: Value,
     ) -> Result<ToolResult, ToolError> {
-        ensure_no_args(&arguments, "memory_get_current").map_err(ToolError::Execution)?;
+        let obj = require_object(&arguments, "memory_get_current")?;
         let app = context.require_app()?;
         let gs = game_status_handle(&app).await;
         let gs = gs.lock().await;
         let Some(role_id) = gs.current_role_id else {
             return Err(ToolError::Execution("当前没有对话角色".into()));
         };
-        let memory = gs.role_manager.get_role_memory_text(role_id).await;
+        let memory_book = gs.role_manager.get_role_memory_text(role_id).await;
+        let mut recalled: String = "None".to_string();
+        let game_lines: Vec<String> = gs
+            .line_list
+            .iter()
+            .skip(1)
+            .map(|line| line.content().to_string())
+            .collect();
+        let topic = obj.get("topic").and_then(Value::as_str).map(str::to_string);
+        tracing::info!("memory_get_current: topic={topic:?}");
+        let topic = topic.or_else(|| game_lines.last().cloned());
+        tracing::info!("memory_get_current: topic={topic:?}");
+        if let Some(topic) = topic {
+            let display_name = gs
+                .role_manager
+                .get_loaded(role_id)
+                .ok_or_else(|| ToolError::Execution(format!("角色 {role_id} 加载后不可用")))?
+                .settings
+                .ai_name
+                .clone();
+            recalled =
+                recall_vector_memory(&display_name, 16, topic, Some(game_lines), "*".to_string())
+                    .await
+                    .join("\n---\n");
+        }
+
         Ok(json!({
             "role_id": role_id,
-            "memory": memory,
+            "memory_book": memory_book,
+            "recalled": recalled,
         }))
     }
 }
