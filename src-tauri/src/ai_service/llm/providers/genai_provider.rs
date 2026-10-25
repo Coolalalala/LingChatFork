@@ -30,6 +30,8 @@ pub struct GenaiProvider {
     provider: String,
     temperature: Option<f64>,
     top_p: Option<f64>,
+    thinking_tag: String,
+    thinking_state: Option<String>,
     enable_thinking: bool,
     reasoning_effort: Option<String>,
     /// 是否 MiniMax 兼容接口（base_url 或模型名含 minimax）。
@@ -136,6 +138,8 @@ impl GenaiProvider {
             provider: cfg.provider.to_lowercase(),
             temperature: cfg.temperature,
             top_p: cfg.top_p,
+            thinking_tag: cfg.thinking_tag.clone(),
+            thinking_state: cfg.thinking_state.clone(),
             enable_thinking: cfg.enable_thinking,
             reasoning_effort: cfg.reasoning_effort.clone(),
             is_minimax: cfg.base_url.to_lowercase().contains("minimax")
@@ -273,25 +277,17 @@ impl GenaiProvider {
         // 始终注入 thinking 字段，不区分 provider — 与旧 OpenAiProvider 行为一致。
         // 对不支持该字段的 provider（如纯 OpenAI）通常会被忽略，无害。
         //
-        // MiniMax 例外：其 OpenAI 兼容接口只接受 "adaptive" / "disabled"，
-        // 传 "enabled" 会返回 400（invalid thinking.type (2013)），启用思考时映射为
-        // "adaptive"（由模型自主决定思考深度），关闭时同样是 "disabled"。
+        // 对于例外：使用用户自定义的字段 thinking_state 控制思考状态。
 
-        let thinking_type = if self.is_minimax {
-            if self.enable_thinking {
-                "adaptive"
-            } else {
-                "disabled"
-            }
-        } else if self.enable_thinking {
-            "enabled"
+        if let Some(thinking_type) = self.thinking_state.clone() {
+            opts = opts.with_extra_body(serde_json::json!({
+                self.thinking_tag.clone(): { "type": thinking_type }
+            }));
         } else {
-            "disabled"
-        };
-
-        opts = opts.with_extra_body(serde_json::json!({
-            "thinking": { "type": thinking_type }
-        }));
+            opts = opts.with_extra_body(serde_json::json!({
+                self.thinking_tag.clone(): { "type": self.enable_thinking.clone() }
+            }));
+        }
 
         if self.enable_thinking {
             opts = opts.with_capture_reasoning_content(true);
@@ -306,6 +302,8 @@ impl GenaiProvider {
             };
             opts = opts.with_tool_choice(choice);
         }
+        // TODO: debug
+        tracing::warn!("opts: {:?}", opts);
         opts
     }
 

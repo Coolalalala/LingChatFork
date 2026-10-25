@@ -33,6 +33,12 @@ pub struct LlmProviderConfig {
     pub top_p: Option<f64>,
     #[serde(default)]
     pub enable_thinking: bool,
+    /// API 中对推理使用的 tag，如 "think" / "reasoning"，默认 "thinking"。
+    #[serde(default)]
+    pub thinking_tag: String,
+    /// API 中对推理 tag 的状态，如 "true" / "adaptive"，默认 None。
+    #[serde(default)]
+    pub thinking_state: Option<String>,
     /// 推理深度（如 "low" / "high" / "max"），由支持 reasoning 的模型使用（如 Kimi Code K3 系列）。
     #[serde(default)]
     pub reasoning_effort: Option<String>,
@@ -111,6 +117,8 @@ impl LlmProviderConfig {
             timeout_secs,
             temperature: self.temperature,
             top_p: self.top_p,
+            thinking_tag: self.thinking_tag.clone(),
+            thinking_state: self.thinking_state.clone(),
             enable_thinking: self.enable_thinking,
             reasoning_effort: self.reasoning_effort.clone(),
             fast_mode: self.fast_mode,
@@ -429,6 +437,8 @@ pub fn migrate_if_needed(app: &AppHandle) {
             base_url: old_base_url,
             temperature: old_temperature,
             top_p: old_top_p,
+            thinking_tag: "thinking".to_string(),
+            thinking_state: None,
             enable_thinking: old_thinking,
             reasoning_effort: None,
             fast_mode: false,
@@ -468,6 +478,8 @@ pub fn migrate_if_needed(app: &AppHandle) {
                 base_url: trans_base_url,
                 temperature: None,
                 top_p: None,
+                thinking_tag: "thinking".to_string(),
+                thinking_state: None,
                 enable_thinking: false,
                 reasoning_effort: None,
                 fast_mode: false,
@@ -542,6 +554,8 @@ pub fn migrate_legacy_vision_keys(app: &AppHandle) {
         base_url,
         temperature: None,
         top_p: None,
+        thinking_tag: "thinking".to_string(),
+        thinking_state: None,
         enable_thinking: false,
         reasoning_effort: None,
         fast_mode: false,

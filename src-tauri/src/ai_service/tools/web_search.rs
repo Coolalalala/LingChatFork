@@ -796,6 +796,8 @@ mod tests {
             base_url: String::new(),
             temperature: None,
             top_p: None,
+            thinking_tag: "thinking".into(),
+            thinking_state: None,
             enable_thinking: false,
             reasoning_effort: None,
             fast_mode: false,

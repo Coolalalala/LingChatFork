@@ -20,6 +20,7 @@ pub const LLM_QUICK_PROVIDER_ID: &str = "llm.quick_provider_id";
 // ========== LLM 生成参数（对应 TEMPERATURE / TOP_P / ENABLE_THINKING） ==========
 pub const LLM_TEMPERATURE: &str = "llm.temperature";
 pub const LLM_TOP_P: &str = "llm.top_p";
+pub const LLM_THINKING_STATE: &str = "llm.thinking_state";
 pub const LLM_ENABLE_THINKING: &str = "llm.enable_thinking";
 
 // ========== LLM 高级选项 ==========
