@@ -88,7 +88,7 @@ impl Tool for Idle {
             &character_prompt,
             &reason,
             topic,
-            slot_snapshot(&state.data().chat.llm)
+            slot_snapshot(&state.data().chat.quick_llm)
                 .await
                 .ok_or_else(|| ToolError::Execution("LLM 未配置".into()))?,
         )
