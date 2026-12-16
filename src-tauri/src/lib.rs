@@ -451,10 +451,16 @@ pub fn run() {
                 ),
             ));
 
+            let synthesis = ai_service::game_system::vector_memory::SynthesisLoop::new(
+                ai_service.clone(),
+                chat.quick_llm.clone(),
+            );
+
             // 在 Tauri 运行时上启动主动系统循环
             let proactive_clone = proactive.clone();
             tauri::async_runtime::spawn(async move {
                 ai_service::proactive_system::ProactiveSystem::start(proactive_clone).await;
+                synthesis.start().await;
             });
 
             // 创建成就管理器

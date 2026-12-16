@@ -3,13 +3,24 @@ use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, OnceLock},
+    time::Duration,
 };
 use tokio::sync::Mutex;
 use tokio::task::spawn_blocking;
 
-use engramai::{EmbeddingConfig, Memory, MemoryConfig, MemoryRecord, MemoryType};
+use engramai::{
+    EmbeddingConfig, GateDecision, Memory, MemoryCluster, MemoryConfig, MemoryRecord, MemoryType,
+    synthesis::{
+        cluster, gate, insight,
+        types::{ClusterDiscoveryConfig, GateConfig, InsightType, SynthesisOutput},
+    },
+};
 
-use crate::ai_service::llm::{LlmClient, LlmSlot, slot_snapshot};
+use crate::ai_service::{
+    llm::{LlmClient, LlmSlot, slot_snapshot},
+    service::SharedAIService,
+    types::LlmMessage,
+};
 
 /// 清理角色名中的非法文件名字符，兜底防空/防 `..`。
 /// 复用 memory.rs 笔记模块的同名函数逻辑。
@@ -33,6 +44,8 @@ pub struct NodeMemory {
 }
 
 impl NodeMemory {
+    const EMBEDDING_MODEL: &str = "mxbai-embed-large:latest";
+
     async fn create_memory(display_name: &str) -> Memory {
         let display_name = display_name.to_string();
         spawn_blocking(move || {
@@ -40,7 +53,7 @@ impl NodeMemory {
             let config = MemoryConfig {
                 embedding: EmbeddingConfig {
                     provider: "ollama".into(),
-                    model: "mxbai-embed-large:latest".into(),
+                    model: Self::EMBEDDING_MODEL.into(),
                     dimensions: 1024,
                     ..Default::default()
                 },
@@ -164,19 +177,6 @@ impl NodeMemory {
         .unwrap()
     }
 
-    /// 沉淀记忆
-    async fn consolidate(&self, time: f64) {
-        let mutex = self.mem.clone();
-        spawn_blocking(move || {
-            let mut mem = mutex.lock().unwrap();
-            if let Err(e) = mem.consolidate(time) {
-                tracing::error!("Failed to consolidate memory: {}", e);
-            }
-        })
-        .await
-        .unwrap()
-    }
-
     /// 获取最近 n 条记忆
     fn recall_recent(&self, n: usize, namespace: Option<&str>) -> Vec<MemoryRecord> {
         let mem = self.mem.lock().unwrap();
@@ -214,6 +214,540 @@ impl NodeMemory {
         records.truncate(n);
         records
     }
+
+    /// 沉淀记忆
+    async fn consolidate(&self, days: f64) {
+        let mutex = self.mem.clone();
+        spawn_blocking(move || {
+            let mut mem = mutex.lock().unwrap();
+            if let Err(e) = mem.consolidate(days) {
+                tracing::error!("Failed to consolidate memory: {}", e);
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    /// 记忆合成，refactor of engramai::memory::Memory::synthesize
+    async fn synthesize(&self, llm_slot: &LlmSlot, character_prompt: &str) {
+        // Phase 1 — acquire stuff
+        // held only for reading, then released for synthesis
+        let llm = match Self::acquire_llm_client(llm_slot).await {
+            Some(llm) => llm,
+            None => return,
+        };
+
+        let (all_memories, clusters) = match self.load_memories_and_clusters().await {
+            Some(data) => data,
+            None => return,
+        };
+        tracing::info!(
+            "[Vector Memory] Loaded {} memories and {} clusters.",
+            all_memories.len(),
+            clusters.len()
+        );
+
+        // Phase 2 — synthesis: generate an insight for every cluster that passes
+        // the gate. Each cluster's LLM call runs concurrently.
+        let synthesis_results: Vec<_> =
+            Self::synthesize_clusters(llm, all_memories, &clusters, character_prompt).await;
+
+        tracing::info!(
+            "[Vector Memory] Synthesis completed for {} clusters.",
+            synthesis_results.len()
+        );
+        if synthesis_results.is_empty() {
+            return;
+        }
+
+        // Phase 3 — write: modify the memory object
+        self.apply_synthesis_results(synthesis_results).await;
+        // Forget memories that are too weak after synthesis
+        self.forget_bulk(0.1).await;
+    }
+
+    async fn acquire_llm_client(llm_slot: &LlmSlot) -> Option<Arc<LlmClient>> {
+        let Some(client) = slot_snapshot(llm_slot).await else {
+            tracing::error!("[Vector Memory] LLM not initialized");
+            return None;
+        };
+        Some(client)
+    }
+
+    async fn load_memories_and_clusters(
+        &self,
+    ) -> Option<(Vec<MemoryRecord>, Vec<(MemoryCluster, f64)>)> {
+        tracing::warn!("[Synthesis] Loading memories and discovering clusters..."); // TODO: remove debug print
+        let mutex = self.mem.clone();
+        let result = spawn_blocking(move || {
+            let mem = mutex.lock().unwrap();
+            let storage = mem.storage();
+
+            let all_memories = match storage.all() {
+                Ok(memories) => memories,
+                Err(e) => {
+                    tracing::error!("[Synthesis] Failed to load all memories: {}", e);
+                    return None;
+                },
+            };
+            tracing::info!(
+                "[Synthesis] Loaded {} memories from storage.",
+                all_memories.len()
+            ); // TODO: remove debug print
+
+            let clusters_raw = match cluster::discover_clusters(
+                &storage,
+                &ClusterDiscoveryConfig {
+                    cluster_threshold: 0.02,
+                    max_cluster_size: 100,
+                    min_importance: 0.09,
+                    temporal_spread_minimum: Duration::ZERO,
+                    ..Default::default()
+                },
+                Some(Self::EMBEDDING_MODEL),
+            ) {
+                Ok(clusters) => clusters,
+                Err(e) => {
+                    tracing::error!("[Synthesis] Failed to discover clusters: {}", e);
+                    return None;
+                },
+            };
+            tracing::info!(
+                "[Synthesis] Discovered {} clusters from memories.",
+                clusters_raw.len()
+            ); // TODO: remove debug print
+
+            let mut clusters: Vec<(MemoryCluster, f64)> = Vec::new();
+            for cluster_data in clusters_raw {
+                tracing::info!(
+                    "[Synthesis] Checking coverage for cluster {} with {} members.",
+                    cluster_data.id,
+                    cluster_data.members.len()
+                ); // TODO: remove debug print
+                let covered_pct = match storage.check_coverage(&cluster_data.members) {
+                    Ok(pct) => pct,
+                    Err(e) => {
+                        tracing::error!(
+                            "[Synthesis] Skipping cluster {}, failed to check coverage: {}",
+                            cluster_data.id,
+                            e
+                        );
+                        continue; // Skip this cluster
+                    },
+                };
+                clusters.push((cluster_data, covered_pct));
+            }
+
+            if clusters.is_empty() {
+                tracing::info!("[Synthesis] No clusters found for synthesis.");
+                return None;
+            }
+
+            Some((all_memories, clusters))
+        })
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!("[Synthesis] Failed to spawn blocking task: {}", e);
+            return None;
+        });
+
+        return result;
+    }
+
+    async fn synthesize_clusters(
+        llm: Arc<LlmClient>,
+        all_memories: Vec<MemoryRecord>,
+        clusters: &[(MemoryCluster, f64)],
+        character_prompt: &str,
+    ) -> Vec<(MemoryCluster, SynthesisOutput, f64, Vec<MemoryRecord>)> {
+        let mut results = Vec::new();
+        for (cluster_data, covered_pct) in clusters {
+            let member_set: std::collections::HashSet<&str> =
+                cluster_data.members.iter().map(|s| s.as_str()).collect();
+            let members: Vec<MemoryRecord> = all_memories
+                .clone()
+                .into_iter()
+                .filter(|m| member_set.contains(m.id.as_str()))
+                .collect();
+
+            let gate_result = gate::check_gate(
+                cluster_data,
+                &members,
+                &GateConfig {
+                    min_type_diversity: 1,
+                    gate_quality_threshold: 0.2,
+                    ..Default::default()
+                },
+                *covered_pct,
+                true, // assume changed, should be fine as memories already synthesized got demoted, they are gated out
+                false, // not all pairs similar
+            );
+
+            match &gate_result.decision {
+                GateDecision::Synthesize { .. } => {
+                    // Build prompt
+                    let memories: String = {
+                        let mut memories = String::new();
+                        for member in members.iter() {
+                            // Check metadata for emotional_valence
+                            let emotion_str = member
+                                .metadata
+                                .as_ref()
+                                .and_then(|m| m.get("emotional_valence"))
+                                .map(|v| format!(", emotion: {v}"))
+                                .unwrap_or_default();
+                            memories.push_str(&format!(
+                                "[{}: {} (type: {}, importance: {:.2}{})]\n",
+                                member.id,
+                                member.content,
+                                member.memory_type,
+                                member.importance,
+                                emotion_str,
+                            ));
+                        }
+                        memories
+                    };
+
+                    let prompt: &[LlmMessage] = &[
+                        LlmMessage::system(format!(
+                            r#"你是一个专业的【寻思专家】。接下来的消息中会包含你以前的聊天记录，请你从你的经历中归纳一条核心洞见。
+如：“用户是男性”，“我很开心” 等
+
+以下是每条洞见内容 (insight) 必须遵循的条件：
+- 使用第一人称，主观的语言
+- 必须是新的观察或思考，不能是总结或场景描述
+- 包含 1 至 3 句子
+- 必须提供记忆根据 (source_references)，即发现新信息的原始记忆的 ID
+
+以下是置信度 (confidence) 的具体指引参考：
+- confidence 0.0-0.3：猜的，有可能是错误的观察或结论（例如心情感觉）
+- confidence 0.4-0.7：合理推测，有一定根据的观察或结论（例如性格特性）
+- confidence 0.8-1.0：有逻辑必然性的观察或结论（例如数学答案）
+尽量提供低置信度，有创意的洞见。
+
+对于每条新信息，你必须按照以下 schema 输出，只输出 JSON，以字符 "{{" 开始，以字符 "}}" 结束，否则回复将被视为无效：
+```
+{{
+  "insight": "string (the synthesized insight text)",
+  "confidence": "number (0.0-1.0)",
+  "insight_type": "pattern|rule|connection|contradiction",
+  "source_references": ["mem_id_1", "mem_id_2"]
+}}
+```
+
+以下是你的人设：
+{character_prompt}
+
+接下来的消息是你需要分析的聊天记录：
+"#
+                        )),
+                        LlmMessage::user(memories),
+                    ];
+                    // TODO: remove debug print
+                    tracing::debug!(
+                        "[Synthesis] Sending prompt for cluster {}:\n{:?}",
+                        cluster_data.id,
+                        prompt
+                    );
+
+                    // Call LLM
+                    let raw_response: String = match llm.complete(prompt).await {
+                        Ok(resp) => resp,
+                        Err(e) => {
+                            tracing::error!(
+                                "[Synthesis] Skipping cluster {}, LLM call failed: {}",
+                                cluster_data.id,
+                                e
+                            );
+                            continue; // Skip this cluster
+                        },
+                    };
+
+                    // Validate output
+                    let synthesis_output: SynthesisOutput = match insight::validate_output(
+                        &raw_response,
+                        cluster_data,
+                        &members,
+                    ) {
+                        Ok(o) => o,
+                        Err(e) => {
+                            tracing::error!(
+                                "[Synthesis] Skipping cluster {}, invalid synthesis output: {}. Raw response: {}",
+                                cluster_data.id,
+                                e,
+                                raw_response
+                            );
+                            continue; // Skip this cluster if output is invalid
+                        },
+                    };
+
+                    // Compute importance
+                    let importance = insight::compute_insight_importance(
+                        &synthesis_output,
+                        cluster_data,
+                        &members,
+                    );
+
+                    results.push((cluster_data.clone(), synthesis_output, importance, members));
+                },
+                default => {
+                    tracing::warn!(
+                        "[Synthesis] Cluster {} did not pass gate: {:?}",
+                        cluster_data.id,
+                        default
+                    ); // TODO: remove debug print
+                },
+            }
+        }
+
+        results
+    }
+
+    async fn apply_synthesis_results(
+        &self,
+        synthesis_results: Vec<(MemoryCluster, SynthesisOutput, f64, Vec<MemoryRecord>)>,
+    ) {
+        tracing::warn!(
+            "[Synthesis] Applying synthesis results for {} clusters.",
+            synthesis_results.len()
+        ); // TODO: remove debug print
+        let mutex = self.mem.clone();
+        spawn_blocking(move || {
+            let mut mem = mutex.lock().unwrap();
+            let storage = mem.storage_mut();
+
+            /// Generate a short random hex ID.
+            fn generate_id() -> String {
+                use std::time::{SystemTime, UNIX_EPOCH};
+                let nanos = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .subsec_nanos();
+                let random_part: u32 = nanos ^ std::process::id();
+                format!("{:08x}", random_part)
+            }
+
+            for (cluster, output, importance, members) in synthesis_results {
+                // Build metadata with is_synthesis flag (GUARD-5)
+                let metadata = serde_json::json!({
+                    "is_synthesis": true,
+                    "source_cluster": cluster.id,
+                    "insight_type": format!("{:?}", output.insight_type),
+                    "confidence": output.confidence,
+                    "source_count": output.source_references.len(),
+                });
+
+                // Determine memory type based on insight_type
+                let memory_type = match output.insight_type {
+                    InsightType::Pattern => "factual",
+                    InsightType::Rule => "factual",
+                    InsightType::Connection => "relational",
+                    InsightType::Contradiction => "causal",
+                };
+
+                let id = &generate_id();
+
+                // Store the insight
+                match storage.begin_transaction() {
+                    Ok(_) => tracing::info!("[Synthesis] Transaction started for insight {}.", id), // TODO: remove debug print
+                    Err(e) => {
+                        tracing::error!(
+                            "[Synthesis] Failed to start transaction for insight {}: {}",
+                            id,
+                            e
+                        );
+                        continue; // Skip this insight if transaction fails
+                    },
+                }
+
+                let store_result = storage.store_raw(
+                    &id,
+                    &output.insight_text,
+                    memory_type,
+                    importance,
+                    Some(&serde_json::to_string(&metadata).unwrap_or_default()),
+                );
+
+                if let Err(e) = match store_result {
+                    Ok(()) => storage.commit_transaction().map_err(|e| Box::new(e) as Box<dyn std::error::Error>),
+                    Err(e) => {
+                        Err(e)
+                    },
+                } {
+                        tracing::error!(
+                            "[Synthesis] Failed to commit transaction for insight {}: {}. Rolling back.",
+                            id, e
+                        );
+                        if let Err(e) = storage.rollback_transaction() {
+                            tracing::error!(
+                                "[Synthesis] Failed to rollback transaction: {}",
+                                e
+                            );
+                        }
+                        continue; // Skip this insight if commit fails
+                }
+
+                // 3. Demote source importances
+                for source_id in &output.source_references {
+                    if let Some(member) = members.iter().find(|m| m.id == *source_id) {
+                        let new_importance = member.importance * 0.8; // Demote by 20%
+                        match storage.update_importance(source_id, new_importance) {
+                            Ok(_) => tracing::warn!(
+                                "[Synthesis] Demoted importance of memory {} to {:.2}",
+                                source_id,
+                                new_importance
+                            ), // TODO: remove debug print
+                            Err(e) => tracing::error!(
+                                "[Synthesis] Failed to update importance of memory {}: {}",
+                                source_id,
+                                e
+                            ),
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|e| {
+            tracing::error!(
+                "[Synthesis] Failed to spawn blocking task for writing insights: {}",
+                e
+            );
+        });
+    }
+
+    /// 清理过期记忆
+    /// Modified from engramai::memory::Memory::forget_bulk
+    async fn forget_bulk(&self, threshold: f64) {
+        tracing::warn!("[Vector Memory] Starting bulk forget process..."); // TODO: remove debug print
+        let mutex = self.mem.clone();
+        spawn_blocking(move || {
+            let mut mem = mutex.lock().unwrap();
+            let storage = mem.storage_mut();
+
+            let now = Utc::now();
+
+            // Phase A: soft-delete weak memories (that aren't already soft-deleted)
+            let all = match storage.all() {
+                Ok(records) => records,
+                Err(e) => {
+                    tracing::error!("[Vector Memory] Failed to load all memories: {}", e);
+                    return;
+                },
+            };
+
+            for record in &all {
+                if record.pinned {
+                    continue;
+                }
+                let effective = engramai::models::ebbinghaus::effective_strength(record, now);
+                if effective < threshold {
+                    match storage.soft_delete(&record.id) {
+                        Ok(_) => tracing::info!(
+                            "[Vector Memory] Soft deleted record {}: {}",
+                            record.id,
+                            record.content
+                        ),
+                        Err(e) => tracing::error!(
+                            "[Vector Memory] Failed to soft delete record {}: {}",
+                            record.id,
+                            e
+                        ),
+                    }
+                }
+            }
+
+            // Phase B: hard-delete memories that were soft-deleted > 30 days ago
+            let deleted = match storage.list_deleted(Some("*")) {
+                Ok(records) => records,
+                Err(e) => {
+                    tracing::error!("[Vector Memory] Failed to find deleted memories: {}", e);
+                    return;
+                },
+            };
+            for record in &deleted {
+                // Parse deleted_at from DB column
+                if let Some(deleted_at_str) = match storage.get_deleted_at(&record.id) {
+                    Ok(value) => value,
+                    Err(e) => {
+                        tracing::error!(
+                            "[Vector Memory] Failed to get deletion time for record {}: {}",
+                            record.id,
+                            e
+                        );
+                        None // Skip this record
+                    },
+                } {
+                    if let Ok(deleted_at) = chrono::DateTime::parse_from_rfc3339(&deleted_at_str) {
+                        let days_deleted = (now - deleted_at.with_timezone(&Utc)).num_days();
+                        if days_deleted >= 30 {
+                            match storage.hard_delete_cascade(&record.id) {
+                                Ok(_) => tracing::info!(
+                                    "[Vector Memory] Hard deleted record {}: {}",
+                                    record.id,
+                                    record.content
+                                ),
+                                Err(e) => tracing::error!(
+                                    "[Vector Memory] Failed to hard delete record {}: {}",
+                                    record.id,
+                                    e
+                                ),
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
+pub struct SynthesisLoop {
+    ai_service: SharedAIService,
+    llm_slot: LlmSlot,
+}
+
+impl SynthesisLoop {
+    pub fn new(ai_service: SharedAIService, llm_slot: LlmSlot) -> Self {
+        Self {
+            ai_service,
+            llm_slot,
+        }
+    }
+
+    pub async fn start(self) {
+        let _handle = tokio::spawn(async move {
+            tracing::info!("[Vector memory] Synthesis loop started.");
+
+            loop {
+                // Loop runs every 1200 seconds
+                tokio::time::sleep(Duration::from_secs(1200)).await;
+
+                let Some((display_name, character_prompt)): Option<(String, String)> = ({
+                    let service = self.ai_service.lock().await;
+                    let gs = service.game_status.lock().await;
+                    if let Some(role) = gs
+                        .current_role_id
+                        .and_then(|role_id| gs.role_manager.get_loaded(role_id))
+                    {
+                        if let Some(prompt) = role.settings.system_prompt.clone() {
+                            Some((role.settings.ai_name.clone(), prompt))
+                        } else {
+                            tracing::error!("[Vector memory] No character prompt for {:?}.", role);
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                }) else {
+                    tracing::error!("[Vector memory] Error initializing synthesis, skipping...");
+                    continue;
+                };
+                synthesize_memory(&display_name, &self.llm_slot, &character_prompt).await;
+            }
+        });
+    }
 }
 
 /// LLM 接口
@@ -227,10 +761,10 @@ pub async fn set_dreams_client(client: Option<Arc<LlmClient>>) {
 }
 
 /// 记忆：按角色分文件存储，键为 display_name
-static TREE_MEMS: OnceLock<Mutex<HashMap<String, Arc<NodeMemory>>>> = OnceLock::new();
+static NODE_MEMS: OnceLock<Mutex<HashMap<String, Arc<NodeMemory>>>> = OnceLock::new();
 
-fn tree_mems() -> &'static Mutex<HashMap<String, Arc<NodeMemory>>> {
-    TREE_MEMS.get_or_init(|| Mutex::new(HashMap::new()))
+fn node_mems() -> &'static Mutex<HashMap<String, Arc<NodeMemory>>> {
+    NODE_MEMS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// 创建共享实例
@@ -240,7 +774,7 @@ async fn new_memory(display_name: &str) -> Arc<NodeMemory> {
 
 /// 获取或创建指定角色的记忆实例
 async fn get_or_create_mem(display_name: &str) -> Arc<NodeMemory> {
-    let mut map = tree_mems().lock().await;
+    let mut map = node_mems().lock().await;
     if let Some(mem) = map.get(display_name) {
         return mem.clone();
     }
@@ -257,7 +791,7 @@ async fn get_or_create_mem(display_name: &str) -> Arc<NodeMemory> {
         }
         // Debug
         tracing::info!(
-            "(debug) 角色 {} 的最接近的记忆：{}\n时间：{}",
+            "(debug) 角色 {} 记忆的最接近消息：{}\n时间：{}",
             display_name,
             latest.content,
             latest.created_at
@@ -311,14 +845,6 @@ pub async fn write_memory_with_type(
         .await
 }
 
-/// 沉淀记忆
-pub async fn consolidate_memory(display_name: &str, days: f64) {
-    get_or_create_mem(display_name)
-        .await
-        .consolidate(days)
-        .await
-}
-
 /// 根据时间获取记忆（默认最近时间）
 pub async fn recall_node_memory_in_range(
     display_name: &str,
@@ -334,6 +860,22 @@ pub async fn recall_node_memory_in_range(
             .await
             .recall_recent(max_nodes, namespace),
     }
+}
+
+/// 沉淀记忆
+pub async fn consolidate_memory(display_name: &str, days: f64) {
+    get_or_create_mem(display_name)
+        .await
+        .consolidate(days)
+        .await
+}
+
+pub async fn synthesize_memory(display_name: &str, llm: &LlmSlot, character_prompt: &str) {
+    tracing::info!("[Synthesis] synthesizing for: {}", display_name);
+    get_or_create_mem(display_name)
+        .await
+        .synthesize(llm, character_prompt)
+        .await
 }
 
 pub async fn daydream(
@@ -457,7 +999,7 @@ pub async fn daydream(
     if let Ok(insights) = serde_json::from_str(&response) {
         let insights: Value = insights;
         tracing::info!("Insights: {}", insights);
-        for insight in insights["insights"].as_array().unwrap() {
+        for insight in insights["insights"].as_array().unwrap_or(&Vec::new()) {
             let (Some(content), Some(importance)) =
                 (insight["content"].as_str(), insight["importance"].as_f64())
             else {
