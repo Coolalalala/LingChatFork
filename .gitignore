@@ -191,6 +191,8 @@ data/plugins/*
 .claude
 CLAUDE.md
 AGENTS.md
+ling_chat.exe - Shortcut.lnk
+.vscode/tasks.json
 
 # 本地 APK build 路径
 prev-build-*/
