@@ -187,7 +187,7 @@ impl Tool for GetCurrentMemory {
                 "type": "object",
                 "properties": {
                     "topic": {"type": "string", "description": "回忆的主题，可选；若提供，则返回与主题相关的记忆"},
-                    "id": {"type": "string", "description": "回忆的记忆节点 ID，可选；若提供，则返回和该节点有关的记忆"},
+                    "count": {"type": "int", "description": "主题回忆返回的条目数量，可选，默认为 16"},
                 },
                 "required": [],
                 "additionalProperties": false
@@ -224,6 +224,19 @@ impl Tool for GetCurrentMemory {
         let topic = topic.or_else(|| game_lines.last().cloned());
         tracing::info!("memory_get_current: topic={topic:?}");
         if let Some(topic) = topic {
+            let count = obj.get("count").and_then(Value::as_i64);
+            let count = count.unwrap_or(16);
+            tracing::info!("memory_get_current: count={count}");
+            let count: usize = match count.try_into() {
+                Ok(value) => value,
+                Err(e) => {
+                    return Err(ToolError::InvalidArguments(format!(
+                        "召回记忆数量出错: {}",
+                        e
+                    )));
+                },
+            };
+
             let display_name = gs
                 .role_manager
                 .get_loaded(role_id)
@@ -231,10 +244,15 @@ impl Tool for GetCurrentMemory {
                 .settings
                 .ai_name
                 .clone();
-            recalled =
-                recall_vector_memory(&display_name, 16, topic, Some(game_lines), "*".to_string())
-                    .await
-                    .join("\n---\n");
+            recalled = recall_vector_memory(
+                &display_name,
+                count,
+                topic,
+                Some(game_lines),
+                "*".to_string(),
+            )
+            .await
+            .join("\n---\n");
         }
 
         Ok(json!({
