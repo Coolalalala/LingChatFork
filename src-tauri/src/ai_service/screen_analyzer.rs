@@ -301,15 +301,24 @@ pub fn capture_screen_as_jpeg() -> Option<Vec<u8>> {
             BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS,
             DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
         };
-        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
 
         unsafe {
             let hdc_screen = GetDC(None);
             if hdc_screen.is_invalid() {
                 return None;
             }
-            let w = GetSystemMetrics(SM_CXSCREEN);
-            let h = GetSystemMetrics(SM_CYSCREEN);
+            let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            let h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            if w <= 0 || h <= 0 {
+                ReleaseDC(None, hdc_screen);
+                return None;
+            }
             if w <= 0 || h <= 0 {
                 ReleaseDC(None, hdc_screen);
                 return None;
@@ -319,7 +328,7 @@ pub fn capture_screen_as_jpeg() -> Option<Vec<u8>> {
             let hbitmap = CreateCompatibleBitmap(hdc_screen, w, h);
 
             let old_obj = SelectObject(hdc_mem, hbitmap.into());
-            let _ = BitBlt(hdc_mem, 0, 0, w, h, Some(hdc_screen), 0, 0, SRCCOPY);
+            let _ = BitBlt(hdc_mem, 0, 0, w, h, Some(hdc_screen), left, top, SRCCOPY);
 
             let mut bmi = windows::Win32::Graphics::Gdi::BITMAPINFO::default();
             bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -381,21 +390,27 @@ pub fn capture_screen_as_jpeg() -> Option<Vec<u8>> {
 /// 用于截图覆盖层的精确像素映射（覆盖层需要 1:1 像素坐标）。
 #[cfg(desktop)]
 pub fn capture_screen_raw_jpeg() -> Option<Vec<u8>> {
+    // TODO: make screenshot window support multi-monitor setups
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::Graphics::Gdi::{
             BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DIB_RGB_COLORS,
             DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
         };
-        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
 
         unsafe {
             let hdc_screen = GetDC(None);
             if hdc_screen.is_invalid() {
                 return None;
             }
-            let w = GetSystemMetrics(SM_CXSCREEN);
-            let h = GetSystemMetrics(SM_CYSCREEN);
+            let left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            let h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
             if w <= 0 || h <= 0 {
                 ReleaseDC(None, hdc_screen);
                 return None;
@@ -405,7 +420,7 @@ pub fn capture_screen_raw_jpeg() -> Option<Vec<u8>> {
             let hbitmap = CreateCompatibleBitmap(hdc_screen, w, h);
 
             let old_obj = SelectObject(hdc_mem, hbitmap.into());
-            let _ = BitBlt(hdc_mem, 0, 0, w, h, Some(hdc_screen), 0, 0, SRCCOPY);
+            let _ = BitBlt(hdc_mem, 0, 0, w, h, Some(hdc_screen), left, top, SRCCOPY);
 
             let mut bmi = windows::Win32::Graphics::Gdi::BITMAPINFO::default();
             bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
